@@ -1,16 +1,18 @@
-
 import streamlit as st
 import pandas as pd
 import networkx as nx
 import matplotlib.pyplot as plt
+import random
 
 from waste_optimizer import (
     run_optimization,
     WASTE_DEMAND,
     ROADS,
-    TRUCK_CAPACITY,
-    DEPOT
+    DEPOT,
+    DEFAULT_THRESHOLD,
+    get_collection_locations
 )
+
 
 # =====================================================
 # PAGE CONFIGURATION
@@ -22,41 +24,45 @@ st.set_page_config(
     layout="wide"
 )
 
+
 # =====================================================
 # SESSION STATE
 # =====================================================
 
-if "waste" not in st.session_state:
-    st.session_state.waste = WASTE_DEMAND.copy()
+defaults = {
+    "waste": WASTE_DEMAND.copy(),
+    "roads": ROADS.copy(),
+    "trucks": 4,
+    "optimization_result": None,
+    "waste_revision": 0,
+    "threshold": DEFAULT_THRESHOLD
+}
 
-if "roads" not in st.session_state:
-    st.session_state.roads = ROADS.copy()
-
-if "trucks" not in st.session_state:
-    st.session_state.trucks = 4
-
-if "optimization_result" not in st.session_state:
-    st.session_state.optimization_result = None
-
-
-def total_waste():
-    return sum(st.session_state.waste.values())
-
-
-def minimum_trucks():
-    if total_waste() == 0:
-        return 0
-
-    return (
-        total_waste() + TRUCK_CAPACITY - 1
-    ) // TRUCK_CAPACITY
+for key, value in defaults.items():
+    if key not in st.session_state:
+        st.session_state[key] = value
 
 
 def invalidate_results():
     st.session_state.optimization_result = None
 
 
+def total_waste():
+    return sum(
+        float(value)
+        for value in st.session_state.waste.values()
+    )
+
+
+def selected_locations():
+    return get_collection_locations(
+        st.session_state.waste,
+        st.session_state.threshold
+    )
+
+
 def remove_location(location):
+
     st.session_state.waste.pop(location, None)
 
     st.session_state.roads = [
@@ -68,13 +74,11 @@ def remove_location(location):
 
 
 # =====================================================
-# PROFESSIONAL CSS THEME
+# PROFESSIONAL GREEN CSS
 # =====================================================
 
 st.markdown("""
 <style>
-
-/* MAIN BACKGROUND */
 
 .stApp {
     background-color: #f4f8f5 !important;
@@ -83,22 +87,16 @@ st.markdown("""
 
 .main .block-container {
     max-width: 1500px;
-    padding: 2rem;
+    padding: 1rem 2rem 2rem 2rem;
 }
-
-/* HEADINGS */
 
 h1, h2, h3, h4 {
     color: #14532d !important;
 }
 
-/* NORMAL TEXT */
-
 p, li, label {
     color: #334155 !important;
 }
-
-/* SIDEBAR */
 
 section[data-testid="stSidebar"] {
     background-color: #103b2e !important;
@@ -107,8 +105,6 @@ section[data-testid="stSidebar"] {
 section[data-testid="stSidebar"] * {
     color: #ffffff !important;
 }
-
-/* SIDEBAR METRICS */
 
 section[data-testid="stSidebar"] [data-testid="stMetric"] {
     background-color: #1b5943 !important;
@@ -125,8 +121,6 @@ section[data-testid="stSidebar"] [data-testid="stMetricLabel"] {
     color: #d1fae5 !important;
 }
 
-/* MAIN METRICS */
-
 [data-testid="stMetric"] {
     background-color: #ffffff !important;
     border: 1px solid #d5e5da;
@@ -142,16 +136,12 @@ section[data-testid="stSidebar"] [data-testid="stMetricLabel"] {
     color: #475569 !important;
 }
 
-/* TEXT INPUT */
-
 .stTextInput input,
 .stNumberInput input {
     background-color: #ffffff !important;
     color: #1e293b !important;
     border: 1px solid #94a3b8 !important;
 }
-
-/* SELECT BOX */
 
 div[data-baseweb="select"] > div {
     background-color: #ffffff !important;
@@ -162,18 +152,6 @@ div[data-baseweb="select"] * {
     color: #1e293b !important;
 }
 
-/* SELECT MENU */
-
-div[role="listbox"] {
-    background-color: #ffffff !important;
-}
-
-div[role="option"] {
-    color: #1e293b !important;
-}
-
-/* ALL BUTTONS */
-
 .stButton button,
 .stDownloadButton button,
 .stFormSubmitButton button {
@@ -182,10 +160,7 @@ div[role="option"] {
     border: none !important;
     border-radius: 9px !important;
     font-weight: 600 !important;
-    opacity: 1 !important;
 }
-
-/* BUTTON CHILD TEXT */
 
 .stButton button *,
 .stDownloadButton button *,
@@ -193,111 +168,16 @@ div[role="option"] {
     color: #ffffff !important;
 }
 
-/* BUTTON HOVER */
-
 .stButton button:hover,
-.stDownloadButton button:hover,
-.stFormSubmitButton button:hover {
+.stDownloadButton button:hover {
     background-color: #166534 !important;
 }
-
-/* DISABLED BUTTON */
-
-.stButton button:disabled {
-    background-color: #94a3b8 !important;
-    color: #ffffff !important;
-    opacity: 0.7 !important;
-}
-
-/* ALERT BOXES - READABILITY FIX */
 
 div[data-testid="stAlert"] {
     background-color: #ffffff !important;
     border: 1px solid #cbd5e1 !important;
     border-radius: 10px !important;
-    padding: 14px !important;
-    opacity: 1 !important;
 }
-
-/* ALERT TEXT */
-
-div[data-testid="stAlert"] p,
-div[data-testid="stAlert"] span,
-div[data-testid="stAlert"] li {
-    color: #1e293b !important;
-    font-weight: 600 !important;
-}
-
-/* ERROR ALERT */
-
-div[data-testid="stAlert"]:has(
-    [data-testid="stIconError"]
-) {
-    background-color: #fee2e2 !important;
-    border: 1px solid #fca5a5 !important;
-}
-
-div[data-testid="stAlert"]:has(
-    [data-testid="stIconError"]
-) p,
-div[data-testid="stAlert"]:has(
-    [data-testid="stIconError"]
-) span {
-    color: #991b1b !important;
-}
-
-/* SUCCESS ALERT */
-
-div[data-testid="stAlert"]:has(
-    [data-testid="stIconSuccess"]
-) {
-    background-color: #dcfce7 !important;
-    border: 1px solid #86efac !important;
-}
-
-div[data-testid="stAlert"]:has(
-    [data-testid="stIconSuccess"]
-) p,
-div[data-testid="stAlert"]:has(
-    [data-testid="stIconSuccess"]
-) span {
-    color: #166534 !important;
-}
-
-/* INFO ALERT */
-
-div[data-testid="stAlert"]:has(
-    [data-testid="stIconInfo"]
-) {
-    background-color: #dbeafe !important;
-    border: 1px solid #93c5fd !important;
-}
-
-div[data-testid="stAlert"]:has(
-    [data-testid="stIconInfo"]
-) p,
-div[data-testid="stAlert"]:has(
-    [data-testid="stIconInfo"]
-) span {
-    color: #1e40af !important;
-}
-
-/* DATAFRAME */
-
-[data-testid="stDataFrame"] {
-    background-color: #ffffff !important;
-    border-radius: 10px;
-}
-
-/* EXPANDER */
-
-[data-testid="stExpander"] {
-    background-color: #ffffff !important;
-    border: 1px solid #d5e5da !important;
-    border-radius: 12px !important;
-}
-
-/* HEADER */
 
 .dashboard-header {
     background: linear-gradient(
@@ -305,47 +185,26 @@ div[data-testid="stAlert"]:has(
         #103b2e,
         #16a34a
     );
-    padding: 30px;
+    padding: 24px 30px;
     border-radius: 16px;
     margin-bottom: 25px;
 }
 
 .dashboard-header h1 {
     color: #ffffff !important;
-}
-
-.dashboard-header p {
-    color: #dcfce7 !important;
-}
-
-/* FOOTER */
-
-.footer-box {
-    background: #103b2e;
-    padding: 25px;
-    border-radius: 14px;
-    text-align: center;
-}
-
-.footer-box h3 {
-    color: #ffffff !important;
     margin: 0 !important;
+    font-size: 32px !important;
 }
-
-/* PROGRESS BAR */
 
 .stProgress > div > div > div {
     background-color: #16a34a !important;
 }
 
-/* CAPTION */
-
-.stCaption,
-[data-testid="stCaptionContainer"] {
-    color: #475569 !important;
+[data-testid="stExpander"] {
+    background-color: #ffffff !important;
+    border: 1px solid #d5e5da !important;
+    border-radius: 12px !important;
 }
-
-/* DIVIDER */
 
 hr {
     border-color: #cbd5e1 !important;
@@ -362,9 +221,12 @@ hr {
 st.markdown("""
 <div class="dashboard-header">
     <h1>♻️ Smart Waste Collection Optimizer</h1>
-    <p>Intelligent Truck Allocation and Route Optimization System</p>
 </div>
 """, unsafe_allow_html=True)
+
+st.caption(
+    "Intelligent waste monitoring and shortest-route planning"
+)
 
 
 # =====================================================
@@ -372,6 +234,7 @@ st.markdown("""
 # =====================================================
 
 st.sidebar.title("⚙️ Control Panel")
+
 st.sidebar.subheader("🚛 Truck Management")
 
 st.sidebar.metric(
@@ -404,33 +267,40 @@ with right:
 
 st.sidebar.markdown("---")
 
-st.sidebar.markdown("""
-<div style="
-    background:#1b5943;
-    padding:20px;
-    border-radius:12px;
-    border:1px solid #32775b;
-">
-    <p style="color:#d1fae5 !important;">
-        MAXIMUM CAPACITY PER TRUCK
-    </p>
-    <h1 style="color:white !important;">100 KG</h1>
-</div>
-""", unsafe_allow_html=True)
+st.sidebar.subheader("Collection Settings")
+
+new_threshold = st.sidebar.slider(
+    "Collection Threshold (%)",
+    min_value=10,
+    max_value=100,
+    value=int(st.session_state.threshold),
+    step=5
+)
+
+if new_threshold != st.session_state.threshold:
+    st.session_state.threshold = new_threshold
+    invalidate_results()
 
 st.sidebar.metric(
-    "Total Waste",
-    f"{total_waste()} KG"
+    "Total Bin Fill Levels",
+    f"{total_waste():.0f}%"
 )
 
 st.sidebar.metric(
-    "Collection Places",
+    "Collection Locations",
     len(st.session_state.waste)
 )
 
 st.sidebar.metric(
-    "Minimum Trucks Required",
-    minimum_trucks()
+    "Bins Ready for Collection",
+    len(selected_locations())
+)
+
+st.sidebar.markdown("---")
+
+st.sidebar.caption(
+    "Only bins meeting the selected threshold "
+    "are assigned for collection."
 )
 
 
@@ -443,8 +313,8 @@ st.subheader("📊 Waste Collection Overview")
 c1, c2, c3, c4 = st.columns(4)
 
 c1.metric(
-    "Total Waste",
-    f"{total_waste()} KG"
+    "Total Bin Fill Levels",
+    f"{total_waste():.0f}%"
 )
 
 c2.metric(
@@ -453,12 +323,12 @@ c2.metric(
 )
 
 c3.metric(
-    "Minimum Trucks",
-    minimum_trucks()
+    "Ready for Collection",
+    len(selected_locations())
 )
 
 c4.metric(
-    "Selected Trucks",
+    "Available Trucks",
     st.session_state.trucks
 )
 
@@ -468,27 +338,27 @@ c4.metric(
 # =====================================================
 
 st.markdown("---")
-st.subheader("♻️ Waste Management")
+st.subheader("♻️ Waste Bin Management")
 
 st.caption(
-    "Edit waste quantity for each collection location."
+    "Update the waste fill percentage of each collection bin."
 )
 
-with st.form("waste_edit_form"):
+revision = st.session_state.waste_revision
+
+with st.form(f"waste_edit_form_{revision}"):
 
     edited_waste = {}
 
-    for location, demand in list(
-        st.session_state.waste.items()
-    ):
+    for location, demand in st.session_state.waste.items():
 
         edited_waste[location] = st.number_input(
-            f"Location {location} - Waste (KG)",
-            min_value=1,
+            f"Location {location} - Fill Level (%)",
+            min_value=0,
             max_value=100,
             value=int(demand),
             step=5,
-            key=f"waste_edit_{location}"
+            key=f"waste_edit_{revision}_{location}"
         )
 
     save_waste = st.form_submit_button(
@@ -500,20 +370,54 @@ if save_waste:
 
     st.session_state.waste = edited_waste
 
+    st.session_state.waste_revision += 1
+
     invalidate_results()
 
-    st.success("Waste details updated successfully.")
+    st.success("Waste levels updated successfully.")
 
     st.rerun()
 
-st.metric(
-    "Updated Total Waste",
-    f"{total_waste()} KG"
+
+# =====================================================
+# SENSOR SIMULATION
+# =====================================================
+
+st.markdown("---")
+st.subheader("📡 Smart Sensor Simulation")
+
+st.write(
+    "Simulate sensor readings to update the waste fill "
+    "percentage of collection bins."
 )
+
+if st.button(
+    "📡 Simulate Sensor Readings",
+    use_container_width=True
+):
+
+    for location in st.session_state.waste:
+
+        change = random.randint(-10, 15)
+
+        current = st.session_state.waste[location]
+
+        st.session_state.waste[location] = max(
+            0,
+            min(100, current + change)
+        )
+
+    st.session_state.waste_revision += 1
+
+    invalidate_results()
+
+    st.success("Sensor readings updated successfully.")
+
+    st.rerun()
 
 
 # =====================================================
-# COLLECTION PLACE MANAGEMENT
+# ADD COLLECTION PLACE
 # =====================================================
 
 st.markdown("---")
@@ -523,12 +427,12 @@ with st.form("add_place_form"):
 
     place_name = st.text_input(
         "New Collection Place Name",
-        placeholder="Example: K"
+        placeholder="Example: F"
     ).strip().upper()
 
     place_waste = st.number_input(
-        "Waste Demand (KG)",
-        min_value=1,
+        "Initial Waste Fill Level (%)",
+        min_value=0,
         max_value=100,
         value=20,
         step=5
@@ -542,15 +446,12 @@ with st.form("add_place_form"):
 if add_place:
 
     if not place_name:
-
-        st.error("Enter a location name.")
+        st.error("Please enter a location name.")
 
     elif place_name == DEPOT:
-
-        st.error("D is reserved for the depot.")
+        st.error("This name is reserved for the depot.")
 
     elif place_name in st.session_state.waste:
-
         st.error("This location already exists.")
 
     else:
@@ -559,23 +460,32 @@ if add_place:
             place_waste
         )
 
+        st.session_state.waste_revision += 1
+
         invalidate_results()
 
         st.success(
-            f"Location {place_name} added. "
-            "Connect it to the road network."
+            f"Location {place_name} added successfully."
+        )
+
+        st.info(
+            "Connect this location to the road network "
+            "using Road Network Management."
         )
 
         st.rerun()
 
 
+# =====================================================
 # REMOVE COLLECTION PLACE
+# =====================================================
 
 if st.session_state.waste:
 
     remove_choice = st.selectbox(
-        "Select Place to Remove",
-        list(st.session_state.waste.keys())
+        "Select Collection Place to Remove",
+        list(st.session_state.waste.keys()),
+        key="remove_place_choice"
     )
 
     if st.button(
@@ -585,6 +495,8 @@ if st.session_state.waste:
 
         remove_location(remove_choice)
 
+        st.session_state.waste_revision += 1
+
         st.success(
             f"Location {remove_choice} removed."
         )
@@ -592,7 +504,9 @@ if st.session_state.waste:
         st.rerun()
 
 
+# =====================================================
 # CURRENT COLLECTION POINTS
+# =====================================================
 
 st.markdown("---")
 st.subheader("📋 Current Collection Points")
@@ -600,7 +514,12 @@ st.subheader("📋 Current Collection Points")
 waste_df = pd.DataFrame([
     {
         "Location": location,
-        "Waste Demand (KG)": demand
+        "Waste Fill Level (%)": demand,
+        "Collection Status": (
+            "Ready"
+            if demand >= st.session_state.threshold
+            else "Not Ready"
+        )
     }
     for location, demand in st.session_state.waste.items()
 ])
@@ -621,7 +540,7 @@ st.subheader("🛣️ Road Network Management")
 
 st.caption(
     "Add roads connecting the depot and collection locations. "
-    "Distance is in KM."
+    "Road distances are measured in KM."
 )
 
 road_nodes = [
@@ -633,14 +552,12 @@ with st.form("add_road_form"):
     road_col1, road_col2, road_col3 = st.columns(3)
 
     with road_col1:
-
         road_start = st.selectbox(
             "Starting Point",
             road_nodes
         )
 
     with road_col2:
-
         road_end = st.selectbox(
             "Ending Point",
             road_nodes,
@@ -648,7 +565,6 @@ with st.form("add_road_form"):
         )
 
     with road_col3:
-
         road_distance = st.number_input(
             "Distance (KM)",
             min_value=1,
@@ -684,12 +600,14 @@ if add_road:
 
         invalidate_results()
 
-        st.success("Road connection added or updated.")
+        st.success("Road connection updated.")
 
         st.rerun()
 
 
+# =====================================================
 # REMOVE ROAD
+# =====================================================
 
 if st.session_state.roads:
 
@@ -701,7 +619,8 @@ if st.session_state.roads:
     selected_road = st.selectbox(
         "Select Road to Remove",
         range(len(road_options)),
-        format_func=lambda index: road_options[index]
+        format_func=lambda index: road_options[index],
+        key="remove_road_choice"
     )
 
     if st.button(
@@ -713,12 +632,10 @@ if st.session_state.roads:
 
         invalidate_results()
 
-        st.success("Road removed.")
+        st.success("Road connection removed.")
 
         st.rerun()
 
-
-# CURRENT ROAD TABLE
 
 road_df = pd.DataFrame(
     st.session_state.roads,
@@ -744,43 +661,22 @@ st.markdown("---")
 st.subheader("🚀 Smart Route Optimization")
 
 st.write(
-    "Dijkstra calculates shortest paths between locations. "
-    "Genetic Algorithm searches for a better visiting order "
-    "for each truck."
+    "Dijkstra calculates shortest road paths. "
+    "Greedy creates an initial route, while Ant Colony "
+    "Optimization searches for a shorter visiting order."
 )
 
-ga_col1, ga_col2, ga_col3 = st.columns(3)
+st.info(
+    f"Current collection threshold: "
+    f"{st.session_state.threshold}%"
+)
 
-with ga_col1:
+ready_bins = selected_locations()
 
-    population_size = st.number_input(
-        "GA Population Size",
-        min_value=10,
-        max_value=300,
-        value=60,
-        step=10
-    )
-
-with ga_col2:
-
-    generations = st.number_input(
-        "GA Generations",
-        min_value=10,
-        max_value=1000,
-        value=180,
-        step=10
-    )
-
-with ga_col3:
-
-    mutation_rate = st.slider(
-        "Mutation Rate",
-        min_value=0.01,
-        max_value=0.80,
-        value=0.15,
-        step=0.01
-    )
-
+st.write(
+    "**Bins selected for collection:**",
+    ", ".join(ready_bins) if ready_bins else "No bins ready"
+)
 
 if st.button(
     "🚀 Optimize Collection Routes",
@@ -788,47 +684,56 @@ if st.button(
     use_container_width=True
 ):
 
-    try:
+    if not ready_bins:
 
-        with st.spinner(
-            "Running Dijkstra and Genetic Algorithm..."
-        ):
-
-            result = run_optimization(
-                number_of_trucks=st.session_state.trucks,
-                waste_demand=st.session_state.waste.copy(),
-                roads=st.session_state.roads.copy(),
-                ga_population=int(population_size),
-                ga_generations=int(generations),
-                mutation_rate=float(mutation_rate)
-            )
-
-        st.session_state.optimization_result = result
-
-        st.success("Optimization completed successfully.")
-
-    except Exception as error:
+        st.warning(
+            "No bins meet the collection threshold. "
+            "Increase waste levels or lower the threshold."
+        )
 
         st.session_state.optimization_result = None
 
-        st.error(f"Optimization Error: {error}")
+    else:
+
+        try:
+
+            with st.spinner(
+                "Calculating Dijkstra, Greedy and ACO routes..."
+            ):
+
+                result = run_optimization(
+                    waste_demand=st.session_state.waste.copy(),
+                    number_of_trucks=st.session_state.trucks,
+                    roads=st.session_state.roads.copy(),
+                    seed=42,
+                    threshold=st.session_state.threshold
+                )
+
+            st.session_state.optimization_result = result
+
+            st.success(
+                "Route optimization completed successfully."
+            )
+
+        except Exception as error:
+
+            st.session_state.optimization_result = None
+
+            st.error(
+                f"Optimization Error: {error}"
+            )
 
 
 # =====================================================
 # OPTIMIZATION RESULTS
 # =====================================================
 
-result = st.session_state.get(
-    "optimization_result"
-)
+result = st.session_state.optimization_result
 
 if result is not None:
 
     st.markdown("---")
-
-    st.subheader(
-        "📈 Initial vs Genetic Algorithm Results"
-    )
+    st.subheader("📈 Greedy vs ACO Performance")
 
     r1, r2, r3, r4 = st.columns(4)
 
@@ -838,17 +743,17 @@ if result is not None:
     )
 
     r2.metric(
-        "Total Waste",
-        f'{result["total_waste"]} KG'
+        "Bins Selected",
+        len(result["selected_locations"])
     )
 
     r3.metric(
-        "Initial Distance",
+        "Greedy Distance",
         f'{result["initial_total_distance"]} KM'
     )
 
     r4.metric(
-        "Optimized Distance",
+        "ACO Distance",
         f'{result["improved_total_distance"]} KM'
     )
 
@@ -864,108 +769,109 @@ if result is not None:
         f'{result["improvement_percentage"]:.2f}%'
     )
 
-    # DISTANCE CHART
-
-    chart_df = pd.DataFrame(
-        {
-            "Distance (KM)": [
-                result["initial_total_distance"],
-                result["improved_total_distance"]
-            ]
-        },
-        index=[
-            "Initial Route",
-            "Genetic Algorithm"
-        ]
+    st.caption(
+        "Comparison of the total route distances calculated "
+        "by Greedy and Ant Colony Optimization."
     )
+
+    # -------------------------------------------------
+    # DISTANCE COMPARISON CHART
+    # -------------------------------------------------
+
+    chart_df = pd.DataFrame({
+        "Distance (KM)": [
+            result["initial_total_distance"],
+            result["improved_total_distance"]
+        ]
+    }, index=[
+        "Greedy Algorithm",
+        "ACO Algorithm"
+    ])
 
     st.bar_chart(chart_df)
 
-    st.caption(
-        "The percentage compares the initial feasible route "
-        "order with the best route order found by the Genetic "
-        "Algorithm. It is not a proof of a global optimum."
-    )
-
-    # =================================================
-    # INDIVIDUAL TRUCK DETAILS
-    # =================================================
+    # -------------------------------------------------
+    # SELECTED LOCATIONS
+    # -------------------------------------------------
 
     st.markdown("---")
-    st.subheader("🚚 Individual Truck Details")
+    st.subheader("📍 Selected Collection Locations")
+
+    st.write(
+        ", ".join(result["selected_locations"])
+    )
+
+    # -------------------------------------------------
+    # INDIVIDUAL TRUCK DETAILS
+    # -------------------------------------------------
+
+    st.markdown("---")
+    st.subheader("🚚 Individual Truck Routes")
 
     for truck in result["results"]:
 
         with st.expander(
-            f'Truck {truck["truck"]} — {truck["waste"]} KG'
+            f'Truck {truck["truck"]} — '
+            f'{len(truck["locations"])} collection location(s)'
         ):
+
+            st.write(
+                "**Assigned Locations:**",
+                ", ".join(truck["locations"])
+            )
 
             x1, x2, x3 = st.columns(3)
 
             x1.metric(
-                "Collected Waste",
-                f'{truck["waste"]} KG'
+                "Bin Fill Level Sum",
+                f'{truck["waste"]:.0f}%'
             )
 
             x2.metric(
-                "Remaining Capacity",
-                f'{truck["capacity"] - truck["waste"]} KG'
+                "Greedy Distance",
+                f'{truck["initial_distance"]} KM'
             )
 
             x3.metric(
-                "Optimized Distance",
+                "ACO Distance",
                 f'{truck["distance"]} KM'
             )
 
-            st.write(
-                "**Assigned Collection Locations:**",
-                ", ".join(truck["locations"])
-            )
-
-            st.write("**Initial Visit Order:**")
+            st.write("**Greedy Visit Order:**")
 
             st.code(
                 " → ".join(truck["initial_order"])
             )
 
-            st.write("**Genetic Algorithm Visit Order:**")
+            st.write("**ACO Visit Order:**")
 
             st.code(
                 " → ".join(truck["optimized_order"])
             )
 
-            st.write("**Initial Expanded Road Route:**")
+            st.write("**Greedy Road-by-Road Route:**")
 
             st.code(
                 " → ".join(truck["initial_route"])
             )
 
-            st.write("**Optimized Expanded Road Route:**")
+            st.write("**ACO Road-by-Road Route:**")
 
             st.code(
                 " → ".join(truck["route"])
             )
 
             st.metric(
-                "Truck Distance Saved",
+                "Distance Saved",
                 f'{truck["distance_saved"]} KM'
             )
 
-            st.progress(
-                truck["waste"] / truck["capacity"],
-                text=(
-                    f'Capacity Used: '
-                    f'{truck["waste"] / truck["capacity"] * 100:.1f}%'
-                )
-            )
-
-
-    # =================================================
-    # GRAPH VISUALIZATION
-    # =================================================
+    # -------------------------------------------------
+    # ROAD NETWORK VISUALIZATION
+    # -------------------------------------------------
 
     st.markdown("---")
-    st.subheader("🗺️ Updated Road Network")
+    st.subheader("🗺️ Road Network Visualization")
 
     graph = result["graph"]
 
@@ -977,6 +883,7 @@ if result is not None:
 
     fig, ax = plt.subplots(figsize=(12, 7))
 
+    # All road connections
     nx.draw_networkx_edges(
         graph,
         positions,
@@ -985,32 +892,58 @@ if result is not None:
         width=2
     )
 
+    # Depot
     nx.draw_networkx_nodes(
         graph,
         positions,
         nodelist=[DEPOT],
         node_color="#dc2626",
-        node_size=1400,
+        node_size=1500,
         ax=ax
     )
 
-    collection_nodes = list(
-        st.session_state.waste.keys()
-    )
-
-    visible_nodes = [
-        node for node in collection_nodes
+    # Collection points
+    collection_nodes = [
+        node for node in st.session_state.waste
         if node in graph.nodes
     ]
 
     nx.draw_networkx_nodes(
         graph,
         positions,
-        nodelist=visible_nodes,
+        nodelist=collection_nodes,
         node_color="#16a34a",
-        node_size=1000,
+        node_size=1100,
         ax=ax
     )
+
+    # Highlight ACO truck routes
+    route_colors = [
+        "#2563eb",
+        "#9333ea",
+        "#ea580c",
+        "#0891b2",
+        "#be123c",
+        "#4d7c0f"
+    ]
+
+    for index, truck in enumerate(result["results"]):
+
+        route = truck["route"]
+
+        route_edges = [
+            (route[i], route[i + 1])
+            for i in range(len(route) - 1)
+        ]
+
+        nx.draw_networkx_edges(
+            graph,
+            positions,
+            edgelist=route_edges,
+            edge_color=route_colors[index % len(route_colors)],
+            width=3,
+            ax=ax
+        )
 
     nx.draw_networkx_labels(
         graph,
@@ -1033,7 +966,8 @@ if result is not None:
 
     ax.set_title(
         "Waste Collection Road Network",
-        color="#123d2d"
+        color="#123d2d",
+        fontsize=15
     )
 
     ax.axis("off")
@@ -1045,10 +979,9 @@ if result is not None:
 
     plt.close(fig)
 
-
-    # =================================================
-    # CSV REPORT
-    # =================================================
+    # -------------------------------------------------
+    # FINAL TRUCK SUMMARY
+    # -------------------------------------------------
 
     st.markdown("---")
     st.subheader("📋 Final Truck Summary")
@@ -1056,14 +989,10 @@ if result is not None:
     summary = pd.DataFrame([
         {
             "Truck": f'Truck {truck["truck"]}',
-            "Capacity (KG)": truck["capacity"],
-            "Collected (KG)": truck["waste"],
-            "Remaining (KG)": (
-                truck["capacity"] - truck["waste"]
-            ),
-            "Initial Distance (KM)": truck["initial_distance"],
-            "Optimized Distance (KM)": truck["distance"],
-            "Locations": ", ".join(truck["locations"])
+            "Locations": ", ".join(truck["locations"]),
+            "Greedy Distance (KM)": truck["initial_distance"],
+            "ACO Distance (KM)": truck["distance"],
+            "Distance Saved (KM)": truck["distance_saved"]
         }
         for truck in result["results"]
     ])
@@ -1084,23 +1013,33 @@ if result is not None:
         use_container_width=True
     )
 
+    # -------------------------------------------------
+    # COMPLETE COLLECTION
+    # -------------------------------------------------
 
-else:
+    st.markdown("---")
+    st.subheader("✅ Complete Waste Collection")
 
-    st.info(
-        "Update trucks, waste, locations or roads, then click "
-        "'Optimize Collection Routes'."
+    st.write(
+        "After collection, the selected bins will be reset to 0%."
     )
 
+    if st.button(
+        "✅ Complete Collection",
+        use_container_width=True
+    ):
 
-# =====================================================
-# FOOTER
-# =====================================================
+        for location in result["selected_locations"]:
 
-st.markdown("---")
+            if location in st.session_state.waste:
+                st.session_state.waste[location] = 0
 
-st.markdown("""
-<div class="footer-box">
-    <h3>♻️ Smart Waste Collection Optimizer</h3>
-</div>
-""", unsafe_allow_html=True)
+        st.session_state.waste_revision += 1
+
+        invalidate_results()
+
+        st.success(
+            "Collection completed. Selected bins reset to 0%."
+        )
+
+        st.rerun()

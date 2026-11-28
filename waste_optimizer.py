@@ -1,347 +1,481 @@
-
-import math
-import random
 import networkx as nx
+import random
+import math
 
-DEPOT = "D"
-TRUCK_CAPACITY = 100
 
+# ==========================================
+# SMART WASTE COLLECTION CONFIGURATION
+# ==========================================
+
+DEPOT = "Depot"
+
+# Waste-bin fill percentage
 WASTE_DEMAND = {
-    "A": 25, "B": 30, "C": 20, "E": 35, "F": 25,
-    "G": 30, "H": 20, "I": 25, "J": 30
+    "A": 92,
+    "B": 35,
+    "C": 87,
+    "D": 45,
+    "E": 96
 }
 
+# Road connections and distances in KM
 ROADS = [
-    ("D", "A", 2), ("D", "B", 4),
-    ("A", "B", 2), ("A", "C", 3),
-    ("B", "C", 2), ("B", "E", 4),
-    ("C", "F", 3), ("E", "F", 2),
-    ("E", "G", 3), ("F", "G", 2),
-    ("F", "H", 4), ("G", "H", 2),
-    ("G", "I", 3), ("H", "I", 2),
-    ("H", "J", 4), ("I", "J", 2),
-    ("J", "D", 7), ("C", "D", 5),
-    ("E", "D", 6), ("I", "D", 6),
-    ("A", "E", 5), ("B", "F", 5),
-    ("C", "G", 6)
+    ("Depot", "A", 4),
+    ("Depot", "B", 6),
+    ("A", "B", 2),
+    ("A", "C", 5),
+    ("B", "C", 2),
+    ("B", "D", 5),
+    ("C", "D", 3),
+    ("C", "E", 6),
+    ("D", "E", 2),
+    ("D", "Depot", 9),
+    ("E", "Depot", 10)
 ]
 
+# Collection threshold
+DEFAULT_THRESHOLD = 90
 
-def create_road_network(waste_demand, roads):
+# Kept only for compatibility with the old dashboard.
+# Truck capacity is not used in this optimizer.
+TRUCK_CAPACITY = None
+
+
+# ==========================================
+# CREATE ROAD NETWORK
+# ==========================================
+
+def create_road_network(waste_demand, roads=None):
+
     graph = nx.Graph()
-    graph.add_node(DEPOT)
-    graph.add_nodes_from(waste_demand.keys())
 
-    for start, end, distance in roads:
-        if start not in graph or end not in graph:
-            raise ValueError(
-                f"Road {start}-{end} uses an unknown location. "
-                "Add the location first."
-            )
-        if start == end:
-            raise ValueError("A road must connect two different locations.")
+    if roads is None:
+        roads = ROADS
+
+    graph.add_node(DEPOT)
+
+    for road in roads:
+
+        if isinstance(road, dict):
+            start = road.get("from")
+            end = road.get("to")
+            distance = road.get("distance")
+
+        else:
+            start, end, distance = road
+
+        if start is None or end is None:
+            continue
+
+        distance = float(distance)
+
         if distance <= 0:
-            raise ValueError("Road distance must be positive.")
-        graph.add_edge(start, end, weight=float(distance))
+            raise ValueError("Road distance must be greater than zero.")
+
+        graph.add_edge(
+            str(start),
+            str(end),
+            weight=distance
+        )
+
+    # Add waste-bin locations to the graph
+    for location in waste_demand:
+
+        location = str(location)
+
+        if location not in graph:
+            graph.add_node(location)
+
+            # Connect newly added locations to the depot
+            graph.add_edge(
+                DEPOT,
+                location,
+                weight=5.0
+            )
 
     if not nx.is_connected(graph):
-        unreachable = sorted(
-            set(graph.nodes) -
-            nx.node_connected_component(graph, DEPOT)
-        )
         raise ValueError(
-            "Road network is disconnected. Connect these locations "
-            "to the depot: " + ", ".join(unreachable)
+            "Road network is disconnected. "
+            "Please connect all locations to the depot."
         )
 
     return graph
 
 
-def calculate_total_waste(waste_demand):
-    return sum(waste_demand.values())
+# ==========================================
+# DIJKSTRA SHORTEST DISTANCE
+# ==========================================
 
+def shortest_distance(graph, start, end):
 
-def minimum_trucks_required(waste_demand):
-    total = calculate_total_waste(waste_demand)
-    return math.ceil(total / TRUCK_CAPACITY)
-
-
-def allocate_trucks(number_of_trucks, waste_demand):
-    if number_of_trucks < 1:
-        raise ValueError("At least one truck is required.")
-
-    if not waste_demand:
-        raise ValueError("Add at least one collection place.")
-
-    for location, demand in waste_demand.items():
-        if not isinstance(demand, (int, float)) or demand <= 0:
-            raise ValueError(
-                f"Waste at {location} must be greater than zero."
-            )
-
-        if demand > TRUCK_CAPACITY:
-            raise ValueError(
-                f"{location} has {demand} KG waste. "
-                f"One location cannot exceed {TRUCK_CAPACITY} KG."
-            )
-
-    total = calculate_total_waste(waste_demand)
-    minimum = minimum_trucks_required(waste_demand)
-
-    if number_of_trucks * TRUCK_CAPACITY < total:
-        raise ValueError(
-            f"Insufficient truck capacity. Need at least {minimum} trucks."
+    try:
+        return nx.dijkstra_path_length(
+            graph,
+            start,
+            end,
+            weight="weight"
         )
 
-    locations = sorted(
-        waste_demand.items(),
-        key=lambda item: item[1],
+    except nx.NetworkXNoPath:
+        return float("inf")
+
+
+# ==========================================
+# EXPAND ROUTE USING DIJKSTRA
+# ==========================================
+
+def expand_route(graph, route):
+
+    complete_route = []
+
+    if not route:
+        return complete_route
+
+    for index in range(len(route) - 1):
+
+        start = route[index]
+        end = route[index + 1]
+
+        path = nx.dijkstra_path(
+            graph,
+            start,
+            end,
+            weight="weight"
+        )
+
+        if index == 0:
+            complete_route.extend(path)
+        else:
+            complete_route.extend(path[1:])
+
+    return complete_route
+
+
+# ==========================================
+# CALCULATE ROUTE DISTANCE
+# ==========================================
+
+def calculate_route_distance(graph, route):
+
+    total_distance = 0.0
+
+    for index in range(len(route) - 1):
+
+        start = route[index]
+        end = route[index + 1]
+
+        total_distance += graph[start][end]["weight"]
+
+    return round(total_distance, 2)
+
+
+# ==========================================
+# SELECT BINS ABOVE THRESHOLD
+# ==========================================
+
+def get_collection_locations(
+    waste_demand,
+    threshold=DEFAULT_THRESHOLD
+):
+
+    selected = []
+
+    for location, percentage in waste_demand.items():
+
+        if float(percentage) >= threshold:
+            selected.append(str(location))
+
+    return selected
+
+
+# ==========================================
+# MINIMUM TRUCK COUNT
+# ==========================================
+
+def minimum_trucks_required(waste_demand):
+
+    selected = get_collection_locations(waste_demand)
+
+    return 1 if selected else 0
+
+
+# ==========================================
+# TOTAL WASTE LEVEL
+# ==========================================
+
+def calculate_total_waste(waste_demand):
+
+    return round(
+        sum(float(value) for value in waste_demand.values()),
+        2
+    )
+
+
+# ==========================================
+# ALLOCATE BINS TO MULTIPLE TRUCKS
+# ==========================================
+
+def allocate_trucks(
+    number_of_trucks,
+    waste_demand,
+    graph=None,
+    threshold=DEFAULT_THRESHOLD
+):
+
+    selected_locations = get_collection_locations(
+        waste_demand,
+        threshold
+    )
+
+    if not selected_locations:
+        return []
+
+    number_of_trucks = max(1, int(number_of_trucks))
+
+    number_of_trucks = min(
+        number_of_trucks,
+        len(selected_locations)
+    )
+
+    trucks = [
+        {
+            "truck": index + 1,
+            "locations": [],
+            "waste": 0
+        }
+        for index in range(number_of_trucks)
+    ]
+
+    if graph is None:
+        graph = create_road_network(waste_demand)
+
+    # Sort locations by distance from depot
+    selected_locations.sort(
+        key=lambda location: shortest_distance(
+            graph,
+            DEPOT,
+            location
+        ),
         reverse=True
     )
 
-    for truck_count in range(minimum, number_of_trucks + 1):
-        bins = [
-            {
-                "truck": i + 1,
-                "capacity": TRUCK_CAPACITY,
-                "waste": 0,
-                "locations": []
-            }
-            for i in range(truck_count)
-        ]
+    # Distribute locations evenly among trucks
+    for location in selected_locations:
 
-        def backtrack(index):
-            if index == len(locations):
-                return True
-
-            location, demand = locations[index]
-            tried_loads = set()
-
-            for truck in bins:
-                current_load = truck["waste"]
-
-                if current_load in tried_loads:
-                    continue
-
-                if current_load + demand <= TRUCK_CAPACITY:
-                    tried_loads.add(current_load)
-                    truck["waste"] += demand
-                    truck["locations"].append(location)
-
-                    if backtrack(index + 1):
-                        return True
-
-                    truck["waste"] -= demand
-                    truck["locations"].remove(location)
-
-            return False
-
-        if backtrack(0):
-            return [
-                truck for truck in bins if truck["locations"]
-            ]
-
-    raise ValueError("Unable to allocate all collection places.")
-
-
-def dijkstra_path(graph, start, end):
-    return nx.dijkstra_path(
-        graph, start, end, weight="weight"
-    )
-
-
-def dijkstra_distance(graph, start, end):
-    return nx.dijkstra_path_length(
-        graph, start, end, weight="weight"
-    )
-
-
-def build_distance_matrix(graph, locations):
-    nodes = [DEPOT] + list(locations)
-    matrix = {}
-
-    for source in nodes:
-        distances = nx.single_source_dijkstra_path_length(
-            graph, source, weight="weight"
+        selected_truck = min(
+            trucks,
+            key=lambda truck: len(truck["locations"])
         )
 
-        for target in nodes:
-            matrix[(source, target)] = float(distances[target])
+        selected_truck["locations"].append(location)
 
-    return matrix
+        selected_truck["waste"] += float(
+            waste_demand[location]
+        )
+
+    return trucks
 
 
-def initial_route(graph, locations, distance_matrix=None):
-    remaining = set(locations)
+# ==========================================
+# GREEDY ROUTE OPTIMIZATION
+# ==========================================
+
+def greedy_route(graph, locations):
+
+    if not locations:
+        return [DEPOT, DEPOT]
+
+    remaining = list(locations)
+
+    route = [DEPOT]
     current = DEPOT
-    order = []
 
     while remaining:
-        if distance_matrix is None:
-            next_location = min(
-                remaining,
-                key=lambda loc: dijkstra_distance(
-                    graph, current, loc
-                )
-            )
-        else:
-            next_location = min(
-                remaining,
-                key=lambda loc: distance_matrix[(current, loc)]
-            )
 
-        order.append(next_location)
+        next_location = min(
+            remaining,
+            key=lambda location: shortest_distance(
+                graph,
+                current,
+                location
+            )
+        )
+
+        route.append(next_location)
+
         remaining.remove(next_location)
+
         current = next_location
 
-    return order
+    route.append(DEPOT)
+
+    return route
 
 
-def calculate_route_distance(
-    graph, order, distance_matrix=None
-):
-    sequence = [DEPOT] + list(order) + [DEPOT]
-    total = 0.0
+# ==========================================
+# ANT COLONY OPTIMIZATION
+# ==========================================
 
-    for start, end in zip(sequence, sequence[1:]):
-        if distance_matrix is None:
-            total += dijkstra_distance(graph, start, end)
-        else:
-            total += distance_matrix[(start, end)]
-
-    return total
-
-
-def expand_route(graph, order):
-    sequence = [DEPOT] + list(order) + [DEPOT]
-    full_route = []
-
-    for index, (start, end) in enumerate(
-        zip(sequence, sequence[1:])
-    ):
-        path = dijkstra_path(graph, start, end)
-
-        if index == 0:
-            full_route.extend(path)
-        else:
-            full_route.extend(path[1:])
-
-    return full_route
-
-
-def _order_crossover(parent_a, parent_b, rng):
-    size = len(parent_a)
-
-    if size < 2:
-        return list(parent_a)
-
-    left, right = sorted(rng.sample(range(size), 2))
-    child = [None] * size
-    child[left:right + 1] = parent_a[left:right + 1]
-
-    remaining = [
-        gene for gene in parent_b if gene not in child
-    ]
-
-    fill_positions = (
-        list(range(right + 1, size)) +
-        list(range(0, left))
-    )
-
-    for position, gene in zip(fill_positions, remaining):
-        child[position] = gene
-
-    return child
-
-
-def genetic_algorithm(
+def aco_route(
     graph,
-    initial_order,
-    population_size=60,
-    generations=180,
-    mutation_rate=0.15,
+    locations,
+    ants=30,
+    iterations=80,
+    alpha=1.0,
+    beta=3.0,
+    evaporation=0.45,
     seed=42
 ):
-    rng = random.Random(seed)
-    locations = list(initial_order)
 
-    if len(locations) < 2:
-        return (
-            list(initial_order),
-            calculate_route_distance(graph, initial_order)
-        )
+    if not locations:
+        return [DEPOT, DEPOT]
 
-    distance_matrix = build_distance_matrix(
-        graph, locations
-    )
+    if len(locations) == 1:
+        return [DEPOT, locations[0], DEPOT]
 
-    def fitness_distance(chromosome):
-        return calculate_route_distance(
-            graph,
-            chromosome,
-            distance_matrix=distance_matrix
-        )
+    random.seed(seed)
 
-    population_size = max(10, int(population_size))
-    generations = max(1, int(generations))
+    nodes = list(locations)
 
-    population = [list(initial_order)]
+    all_nodes = [DEPOT] + nodes
 
-    while len(population) < population_size:
-        chromosome = list(locations)
-        rng.shuffle(chromosome)
-        population.append(chromosome)
+    distances = {}
 
-    best_order = list(initial_order)
-    best_distance = fitness_distance(best_order)
+    for start in all_nodes:
 
-    def tournament_select(pop):
-        contenders = rng.sample(
-            pop, k=min(4, len(pop))
-        )
-        return min(contenders, key=fitness_distance)
+        for end in all_nodes:
 
-    for _ in range(generations):
-        population.sort(key=fitness_distance)
+            if start == end:
+                distances[(start, end)] = 0
 
-        if fitness_distance(population[0]) < best_distance:
-            best_order = list(population[0])
-            best_distance = fitness_distance(best_order)
+            else:
+                distances[(start, end)] = shortest_distance(
+                    graph,
+                    start,
+                    end
+                )
 
-        next_population = [
-            list(chromosome)
-            for chromosome in population[:2]
-        ]
+    pheromone = {}
 
-        while len(next_population) < population_size:
-            parent_a = tournament_select(population)
-            parent_b = tournament_select(population)
+    for start in all_nodes:
 
-            child = _order_crossover(
-                parent_a, parent_b, rng
+        for end in all_nodes:
+
+            if start != end:
+                pheromone[(start, end)] = 1.0
+
+    best_route = None
+    best_distance = float("inf")
+
+    for iteration in range(iterations):
+
+        iteration_routes = []
+
+        for ant in range(ants):
+
+            unvisited = nodes.copy()
+
+            route = [DEPOT]
+            current = DEPOT
+
+            while unvisited:
+
+                probabilities = []
+
+                for candidate in unvisited:
+
+                    distance = distances[(current, candidate)]
+
+                    pheromone_value = pheromone[
+                        (current, candidate)
+                    ]
+
+                    visibility = 1.0 / max(distance, 0.001)
+
+                    probability = (
+                        (pheromone_value ** alpha)
+                        *
+                        (visibility ** beta)
+                    )
+
+                    probabilities.append(probability)
+
+                total_probability = sum(probabilities)
+
+                if total_probability <= 0:
+                    next_location = random.choice(unvisited)
+
+                else:
+
+                    probabilities = [
+                        value / total_probability
+                        for value in probabilities
+                    ]
+
+                    next_location = random.choices(
+                        unvisited,
+                        weights=probabilities,
+                        k=1
+                    )[0]
+
+                route.append(next_location)
+
+                unvisited.remove(next_location)
+
+                current = next_location
+
+            route.append(DEPOT)
+
+            distance = sum(
+                distances[(route[i], route[i + 1])]
+                for i in range(len(route) - 1)
             )
 
-            if rng.random() < mutation_rate and len(child) >= 2:
-                i, j = rng.sample(range(len(child)), 2)
-                child[i], child[j] = child[j], child[i]
+            iteration_routes.append((route, distance))
 
-            next_population.append(child)
+            if distance < best_distance:
 
-        population = next_population
+                best_distance = distance
+                best_route = route.copy()
 
-    population.sort(key=fitness_distance)
+        # Evaporate pheromone
+        for key in pheromone:
 
-    if fitness_distance(population[0]) < best_distance:
-        best_order = list(population[0])
-        best_distance = fitness_distance(best_order)
+            pheromone[key] *= (1 - evaporation)
 
-    initial_distance = fitness_distance(initial_order)
+            pheromone[key] = max(
+                pheromone[key],
+                0.0001
+            )
 
-    if best_distance > initial_distance:
-        return list(initial_order), initial_distance
+        # Deposit pheromone
+        for route, distance in iteration_routes:
 
-    return best_order, best_distance
+            deposit = 1.0 / max(distance, 0.001)
 
+            for index in range(len(route) - 1):
+
+                edge = (
+                    route[index],
+                    route[index + 1]
+                )
+
+                pheromone[edge] += deposit
+
+                reverse_edge = (
+                    route[index + 1],
+                    route[index]
+                )
+
+                if reverse_edge in pheromone:
+                    pheromone[reverse_edge] += deposit
+
+    return best_route
+
+
+# ==========================================
+# BUILD TRUCK RESULT
+# ==========================================
 
 def build_truck_result(
     graph,
@@ -351,80 +485,131 @@ def build_truck_result(
     mutation_rate=0.15,
     seed=42
 ):
+
     results = []
 
     for truck in trucks:
-        locations = list(truck["locations"])
 
-        matrix = build_distance_matrix(
-            graph, locations
-        )
+        locations = truck["locations"]
 
-        original_order = initial_route(
-            graph, locations, matrix
-        )
-
-        original_distance = calculate_route_distance(
-            graph, original_order, matrix
-        )
-
-        optimized_order, optimized_distance = genetic_algorithm(
+        # Greedy route
+        initial_order = greedy_route(
             graph,
-            original_order,
-            population_size=ga_population,
-            generations=ga_generations,
-            mutation_rate=mutation_rate,
+            locations
+        )
+
+        # ACO optimized route
+        optimized_order = aco_route(
+            graph,
+            locations,
+            ants=30,
+            iterations=80,
             seed=seed + truck["truck"]
         )
 
+        # Expand routes through actual roads
+        initial_route = expand_route(
+            graph,
+            initial_order
+        )
+
+        optimized_route = expand_route(
+            graph,
+            optimized_order
+        )
+
+        initial_distance = calculate_route_distance(
+            graph,
+            initial_route
+        )
+
+        optimized_distance = calculate_route_distance(
+            graph,
+            optimized_route
+        )
+
+        distance_saved = (
+            initial_distance - optimized_distance
+        )
+
         results.append({
+
             "truck": truck["truck"],
-            "capacity": TRUCK_CAPACITY,
-            "waste": truck["waste"],
+
             "locations": locations,
-            "initial_order": original_order,
-            "initial_route": expand_route(
-                graph, original_order
-            ),
-            "initial_distance": round(original_distance, 2),
+
+            "waste": round(truck["waste"], 2),
+
+            "initial_order": initial_order,
+
             "optimized_order": optimized_order,
-            "route": expand_route(
-                graph, optimized_order
-            ),
-            "distance": round(optimized_distance, 2),
-            "distance_saved": round(
-                original_distance - optimized_distance, 2
-            )
+
+            "initial_route": initial_route,
+
+            "route": optimized_route,
+
+            "initial_distance": initial_distance,
+
+            "distance": optimized_distance,
+
+            "distance_saved": round(distance_saved, 2)
+
         })
 
     return results
 
 
+# ==========================================
+# MAIN OPTIMIZATION FUNCTION
+# ==========================================
+
 def run_optimization(
-    number_of_trucks=4,
     waste_demand=None,
+    number_of_trucks=4,
     roads=None,
     ga_population=60,
     ga_generations=180,
     mutation_rate=0.15,
-    seed=42
+    seed=42,
+    threshold=DEFAULT_THRESHOLD
 ):
+
     if waste_demand is None:
         waste_demand = WASTE_DEMAND.copy()
+
     else:
-        waste_demand = dict(waste_demand)
+        waste_demand = {
+            str(location): float(value)
+            for location, value in waste_demand.items()
+        }
 
     if roads is None:
         roads = ROADS.copy()
+
     else:
         roads = list(roads)
 
+    if not waste_demand:
+        raise ValueError("No waste bins available.")
+
+    for location, percentage in waste_demand.items():
+
+        if not 0 <= percentage <= 100:
+            raise ValueError(
+                f"Waste percentage for {location} "
+                "must be between 0 and 100."
+            )
+
     graph = create_road_network(
-        waste_demand, roads
+        waste_demand,
+        roads
     )
 
     trucks = allocate_trucks(
-        number_of_trucks, waste_demand
+        number_of_trucks,
+        waste_demand,
+        graph,
+        threshold
     )
 
     results = build_truck_result(
@@ -437,31 +622,180 @@ def run_optimization(
     )
 
     initial_total = sum(
-        item["initial_distance"] for item in results
+        item["initial_distance"]
+        for item in results
     )
 
     optimized_total = sum(
-        item["distance"] for item in results
+        item["distance"]
+        for item in results
     )
 
     saved = initial_total - optimized_total
 
     percentage = (
-        saved / initial_total * 100
-        if initial_total else 0.0
+        (saved / initial_total) * 100
+        if initial_total > 0 else 0.0
     )
 
     return {
-        "total_waste": calculate_total_waste(waste_demand),
-        "minimum_trucks": minimum_trucks_required(waste_demand),
+
+        "total_waste": calculate_total_waste(
+            waste_demand
+        ),
+
+        "minimum_trucks": minimum_trucks_required(
+            waste_demand
+        ),
+
         "trucks_used": len(results),
-        "initial_total_distance": round(initial_total, 2),
-        "improved_total_distance": round(optimized_total, 2),
-        "total_distance": round(optimized_total, 2),
-        "distance_saved": round(saved, 2),
-        "improvement_percentage": round(percentage, 2),
+
+        "initial_total_distance": round(
+            initial_total, 2
+        ),
+
+        "improved_total_distance": round(
+            optimized_total, 2
+        ),
+
+        "total_distance": round(
+            optimized_total, 2
+        ),
+
+        "distance_saved": round(
+            saved, 2
+        ),
+
+        "improvement_percentage": round(
+            percentage, 2
+        ),
+
         "initial_results": results,
+
         "results": results,
+
         "graph": graph,
-        "algorithm": "Dijkstra + Genetic Algorithm"
+
+        "selected_locations": get_collection_locations(
+            waste_demand,
+            threshold
+        ),
+
+        "threshold": threshold,
+
+        "algorithm": "Dijkstra + Greedy + Ant Colony Optimization"
+
     }
+
+
+# ==========================================
+# TEST THE OPTIMIZER
+# ==========================================
+
+def main():
+
+    print("\n" + "=" * 60)
+    print(" SMART WASTE COLLECTION AND ROUTE OPTIMIZATION ")
+    print("=" * 60)
+
+    result = run_optimization(
+        waste_demand=WASTE_DEMAND,
+        number_of_trucks=4,
+        threshold=90
+    )
+
+    print("\nWASTE SUMMARY")
+    print("-" * 60)
+
+    print("Total waste level:", result["total_waste"], "%")
+
+    print(
+        "Collection threshold:",
+        result["threshold"],
+        "%"
+    )
+
+    print(
+        "Selected bins:",
+        result["selected_locations"]
+    )
+
+    print(
+        "Trucks used:",
+        result["trucks_used"]
+    )
+
+    print("\nTRUCK ROUTES")
+    print("-" * 60)
+
+    for truck in result["results"]:
+
+        print("\nTruck:", truck["truck"])
+
+        print(
+            "Locations:",
+            ", ".join(truck["locations"])
+        )
+
+        print(
+            "Greedy route:",
+            " -> ".join(truck["initial_route"])
+        )
+
+        print(
+            "Greedy distance:",
+            truck["initial_distance"],
+            "KM"
+        )
+
+        print(
+            "ACO route:",
+            " -> ".join(truck["route"])
+        )
+
+        print(
+            "ACO distance:",
+            truck["distance"],
+            "KM"
+        )
+
+        print(
+            "Distance saved:",
+            truck["distance_saved"],
+            "KM"
+        )
+
+    print("\nOVERALL PERFORMANCE")
+    print("-" * 60)
+
+    print(
+        "Greedy total distance:",
+        result["initial_total_distance"],
+        "KM"
+    )
+
+    print(
+        "ACO total distance:",
+        result["improved_total_distance"],
+        "KM"
+    )
+
+    print(
+        "Distance saved:",
+        result["distance_saved"],
+        "KM"
+    )
+
+    print(
+        "Improvement:",
+        result["improvement_percentage"],
+        "%"
+    )
+
+    print("\nAlgorithm:", result["algorithm"])
+
+    print("\nOPTIMIZATION COMPLETED.")
+
+
+if __name__ == "__main__":
+    main()
