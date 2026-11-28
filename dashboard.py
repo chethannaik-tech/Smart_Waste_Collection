@@ -44,6 +44,9 @@ def total_waste():
 
 
 def minimum_trucks():
+    if total_waste() == 0:
+        return 0
+
     return (
         total_waste() + TRUCK_CAPACITY - 1
     ) // TRUCK_CAPACITY
@@ -172,7 +175,8 @@ div[role="option"] {
 /* ALL BUTTONS */
 
 .stButton button,
-.stDownloadButton button {
+.stDownloadButton button,
+.stFormSubmitButton button {
     background-color: #15803d !important;
     color: #ffffff !important;
     border: none !important;
@@ -184,16 +188,17 @@ div[role="option"] {
 /* BUTTON CHILD TEXT */
 
 .stButton button *,
-.stDownloadButton button * {
+.stDownloadButton button *,
+.stFormSubmitButton button * {
     color: #ffffff !important;
 }
 
 /* BUTTON HOVER */
 
 .stButton button:hover,
-.stDownloadButton button:hover {
+.stDownloadButton button:hover,
+.stFormSubmitButton button:hover {
     background-color: #166534 !important;
-    border: none !important;
 }
 
 /* DISABLED BUTTON */
@@ -204,23 +209,77 @@ div[role="option"] {
     opacity: 0.7 !important;
 }
 
-/* ALERT BOXES */
+/* ALERT BOXES - READABILITY FIX */
 
 div[data-testid="stAlert"] {
+    background-color: #ffffff !important;
+    border: 1px solid #cbd5e1 !important;
     border-radius: 10px !important;
+    padding: 14px !important;
+    opacity: 1 !important;
 }
 
 /* ALERT TEXT */
 
 div[data-testid="stAlert"] p,
-div[data-testid="stAlert"] span {
-    color: #14532d !important;
+div[data-testid="stAlert"] span,
+div[data-testid="stAlert"] li {
+    color: #1e293b !important;
+    font-weight: 600 !important;
 }
 
-/* SUCCESS */
+/* ERROR ALERT */
 
-div[data-testid="stAlert"][data-testid*="Alert"] {
-    opacity: 1 !important;
+div[data-testid="stAlert"]:has(
+    [data-testid="stIconError"]
+) {
+    background-color: #fee2e2 !important;
+    border: 1px solid #fca5a5 !important;
+}
+
+div[data-testid="stAlert"]:has(
+    [data-testid="stIconError"]
+) p,
+div[data-testid="stAlert"]:has(
+    [data-testid="stIconError"]
+) span {
+    color: #991b1b !important;
+}
+
+/* SUCCESS ALERT */
+
+div[data-testid="stAlert"]:has(
+    [data-testid="stIconSuccess"]
+) {
+    background-color: #dcfce7 !important;
+    border: 1px solid #86efac !important;
+}
+
+div[data-testid="stAlert"]:has(
+    [data-testid="stIconSuccess"]
+) p,
+div[data-testid="stAlert"]:has(
+    [data-testid="stIconSuccess"]
+) span {
+    color: #166534 !important;
+}
+
+/* INFO ALERT */
+
+div[data-testid="stAlert"]:has(
+    [data-testid="stIconInfo"]
+) {
+    background-color: #dbeafe !important;
+    border: 1px solid #93c5fd !important;
+}
+
+div[data-testid="stAlert"]:has(
+    [data-testid="stIconInfo"]
+) p,
+div[data-testid="stAlert"]:has(
+    [data-testid="stIconInfo"]
+) span {
+    color: #1e40af !important;
 }
 
 /* DATAFRAME */
@@ -270,10 +329,7 @@ div[data-testid="stAlert"][data-testid*="Alert"] {
 
 .footer-box h3 {
     color: #ffffff !important;
-}
-
-.footer-box p {
-    color: #d1fae5 !important;
+    margin: 0 !important;
 }
 
 /* PROGRESS BAR */
@@ -1046,7 +1102,5 @@ st.markdown("---")
 st.markdown("""
 <div class="footer-box">
     <h3>♻️ Smart Waste Collection Optimizer</h3>
-    <p>Graph Theory | Dijkstra | Genetic Algorithm</p>
-    <p>Intelligent Waste Management System</p>
 </div>
 """, unsafe_allow_html=True)
